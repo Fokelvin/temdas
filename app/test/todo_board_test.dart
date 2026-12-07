@@ -428,11 +428,11 @@ void main() {
     );
     await tester.tap(itens.first);
     await tester.pump();
-    expect(model.todos.single.linhas![1].marcado, isTrue);
+    expect(model.todos.single.linhas!.last.marcado, isTrue);
     expect(model.todos.single.concluido, isFalse);
     expect(
-      model.todos.single.linhas!.map((linha) => linha.id),
-      linhas.map((linha) => linha.id),
+      model.todos.single.linhas!.map((linha) => linha.id).toSet(),
+      linhas.map((linha) => linha.id).toSet(),
     );
     await tester.pump(const Duration(milliseconds: 350));
     client.textos.single.complete();
@@ -442,7 +442,7 @@ void main() {
     addTearDown(recarregado.dispose);
     await tester.pumpWidget(const SizedBox());
     await _abrir(tester, recarregado);
-    expect(tester.widget<Checkbox>(itens.first).value, isTrue);
+    expect(tester.widget<Checkbox>(itens.last).value, isTrue);
     expect(
       tester
           .widget<TextField>(find.widgetWithText(TextField, 'Comprar'))
@@ -450,6 +450,130 @@ void main() {
           .decoration,
       TextDecoration.lineThrough,
     );
+  });
+
+  testWidgets('agrupa linhas legadas, persiste e move checklists ao alternar', (
+    tester,
+  ) async {
+    final originais = [
+      backend.TodoLinha(
+        id: 'texto-a',
+        tipo: backend.TodoTipoLinha.texto,
+        texto: 'Texto A',
+        marcado: false,
+      ),
+      backend.TodoLinha(
+        id: 'feito',
+        tipo: backend.TodoTipoLinha.checklist,
+        texto: 'Feito',
+        marcado: true,
+      ),
+      backend.TodoLinha(
+        id: 'pendente',
+        tipo: backend.TodoTipoLinha.checklist,
+        texto: 'Pendente',
+        marcado: false,
+      ),
+      backend.TodoLinha(
+        id: 'texto-b',
+        tipo: backend.TodoTipoLinha.texto,
+        texto: 'Texto B',
+        marcado: false,
+      ),
+    ];
+    final client = _Client([
+      _todo(1, 'Texto A\nFeito\nPendente\nTexto B', linhas: originais),
+    ]);
+    final model = TodoViewModel(client);
+    addTearDown(model.dispose);
+    await _abrir(tester, model);
+
+    List<String> ids() =>
+        model.todos.single.linhas!.map((linha) => linha.id).toList();
+    expect(ids(), ['pendente', 'texto-a', 'texto-b', 'feito']);
+    expect(
+      find.byKey(const ValueKey('todo-checklist-separator')),
+      findsOneWidget,
+    );
+    expect(find.text('Conteúdo do To-do'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(client.operacoes, hasLength(1));
+    expect(client.operacoes.single.$1, 'editarLinhas');
+    expect(
+      (client.operacoes.single.$2['linhas'] as List<backend.TodoLinha>).map(
+        (linha) => linha.id,
+      ),
+      ['pendente', 'texto-a', 'texto-b', 'feito'],
+    );
+    client.textos.single.complete();
+    await tester.pumpAndSettle();
+
+    final campoPendente = find.widgetWithText(TextField, 'Pendente');
+    await tester.tap(campoPendente);
+    await tester.pump();
+    final textFieldBeforeToggle = tester.widget<TextField>(campoPendente);
+    final caretBeforeToggle = textFieldBeforeToggle.controller!.selection;
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Checkbox &&
+                widget.visualDensity == VisualDensity.compact,
+          )
+          .first,
+    );
+    await tester.pump();
+    expect(ids(), ['texto-a', 'texto-b', 'pendente', 'feito']);
+    expect(model.todos.single.linhas![2].marcado, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Pendente'))
+          .focusNode!
+          .hasFocus,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Pendente'))
+          .controller!
+          .selection,
+      caretBeforeToggle,
+    );
+
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(client.operacoes, hasLength(2));
+    expect(client.operacoes.last.$1, 'editarLinhas');
+    client.textos.last.complete();
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Checkbox &&
+                widget.visualDensity == VisualDensity.compact,
+          )
+          .last,
+    );
+    await tester.pump();
+    expect(ids(), ['feito', 'texto-a', 'texto-b', 'pendente']);
+    expect(model.todos.single.linhas!.first.marcado, isFalse);
+    expect(model.todos.single.linhas!.map((linha) => linha.texto), [
+      'Feito',
+      'Texto A',
+      'Texto B',
+      'Pendente',
+    ]);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(client.operacoes, hasLength(3));
+    expect(client.operacoes.last.$1, 'editarLinhas');
+    final linhasSalvas =
+        client.operacoes.last.$2['linhas'] as List<backend.TodoLinha>;
+    expect(linhasSalvas.map((linha) => linha.id), ids());
+    expect(linhasSalvas.first.marcado, isFalse);
+    client.textos.last.complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('Enter divide o item e Backspace em item vazio volta a texto', (
