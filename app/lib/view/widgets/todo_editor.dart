@@ -24,9 +24,22 @@ class TodoEditor extends StatefulWidget {
 
 class _TodoEditorState extends State<TodoEditor> {
   static final _random = Random.secure();
-  late List<TodoLinha> _linhas = _doCartao();
+  late List<TodoLinha> _linhas;
   ({String id, int offset})? _foco;
   _CampoLinhasState? _ativo;
+
+  @override
+  void initState() {
+    super.initState();
+    final originais = _doCartao();
+    final organizadas = _organizar(originais);
+    _linhas = organizadas;
+    if (!_mesmasLinhas(originais, organizadas)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onChanged(_linhas);
+      });
+    }
+  }
 
   static TodoLinha _linha(String texto, {bool checklist = false}) => TodoLinha(
     id: List.generate(
@@ -42,12 +55,34 @@ class _TodoEditorState extends State<TodoEditor> {
       widget.todo.linhas ??
       _quebrar(widget.todo.conteudo).map((texto) => _linha(texto)).toList();
 
+  List<TodoLinha> _organizar(List<TodoLinha> linhas) => [
+    for (final linha in linhas)
+      if (linha.tipo == TodoTipoLinha.checklist && !linha.marcado) linha,
+    for (final linha in linhas)
+      if (linha.tipo == TodoTipoLinha.texto) linha,
+    for (final linha in linhas)
+      if (linha.tipo == TodoTipoLinha.checklist && linha.marcado) linha,
+  ];
+
+  bool _mesmasLinhas(List<TodoLinha> a, List<TodoLinha> b) =>
+      a.length == b.length &&
+      Iterable<int>.generate(a.length).every((i) {
+        final x = a[i];
+        final y = b[i];
+        return x.id == y.id &&
+            x.tipo == y.tipo &&
+            x.texto == y.texto &&
+            x.marcado == y.marcado;
+      });
+
   @override
   void didUpdateWidget(covariant TodoEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.todo.conteudo != widget.todo.conteudo ||
         oldWidget.todo.linhas != widget.todo.linhas) {
-      if (!identical(_linhas, widget.todo.linhas)) _linhas = _doCartao();
+      if (!identical(_linhas, widget.todo.linhas)) {
+        _linhas = _organizar(_doCartao());
+      }
     }
   }
 
@@ -57,13 +92,15 @@ class _TodoEditorState extends State<TodoEditor> {
     List<TodoLinha> novas, {
     TodoLinha? focar,
     int offset = 0,
+    bool organizar = false,
   }) {
     final linhas = [..._linhas]..replaceRange(inicio, fim, novas);
+    final resultado = organizar ? _organizar(linhas) : linhas;
     setState(() {
-      _linhas = linhas;
+      _linhas = resultado;
       if (focar != null) _foco = (id: focar.id, offset: offset);
     });
-    widget.onChanged(linhas);
+    widget.onChanged(resultado);
   }
 
   void _editarTexto(int inicio, int fim, String texto, int caret) {
@@ -159,9 +196,34 @@ class _TodoEditorState extends State<TodoEditor> {
   @override
   Widget build(BuildContext context) {
     final campos = <Widget>[];
+    final temPendentes = _linhas.any(
+      (linha) => linha.tipo == TodoTipoLinha.checklist && !linha.marcado,
+    );
+    final temConcluidos = _linhas.any(
+      (linha) => linha.tipo == TodoTipoLinha.checklist && linha.marcado,
+    );
+    var separadorInserido = false;
     for (var inicio = 0; inicio < _linhas.length;) {
       final primeira = _linhas[inicio];
       final checklist = primeira.tipo == TodoTipoLinha.checklist;
+      if (temPendentes &&
+          temConcluidos &&
+          checklist &&
+          primeira.marcado &&
+          !separadorInserido) {
+        campos.add(
+          Padding(
+            key: const ValueKey('todo-checklist-separator'),
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Divider(
+              height: 1,
+              thickness: 1,
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+        );
+        separadorInserido = true;
+      }
       var fim = inicio + 1;
       if (!checklist) {
         while (fim < _linhas.length &&
@@ -202,8 +264,9 @@ class _TodoEditorState extends State<TodoEditor> {
           onConverter: (selecao) => checklist
               ? _converterItem(start)
               : _converterTexto(start, end, selecao),
-          onMarcar: (valor) =>
-              _substituir(start, end, [primeira.copyWith(marcado: valor)]),
+          onMarcar: (valor) => _substituir(start, end, [
+            primeira.copyWith(marcado: valor),
+          ], organizar: true),
         ),
       );
       inicio = fim;
@@ -377,7 +440,6 @@ class _CampoLinhasState extends State<_CampoLinhas> {
           enabledBorder: InputBorder.none,
           focusedBorder: InputBorder.none,
           disabledBorder: InputBorder.none,
-          hintText: 'Conteúdo do To-do',
         ),
         contextMenuBuilder: (context, editable) =>
             AdaptiveTextSelectionToolbar.buttonItems(
